@@ -89,11 +89,20 @@ jobs:
           echo "Checking Tele help"
           tele --help >/dev/null
           echo "Checking Tele updater"
-          tele --json update --check > "$RUNNER_TEMP/tele-update.json" || {
-            status=$?
+          # The check asks GitHub's API for the latest release without a
+          # token. Shared runners sometimes hit the anonymous rate limit, so
+          # retry only on a 403 or 429 reply; any other failure fails at once.
+          for attempt in 1 2 3 4; do
+            status=0
+            tele --json update --check > "$RUNNER_TEMP/tele-update.json" || status=$?
+            [ "$status" -eq 0 ] && break
             cat "$RUNNER_TEMP/tele-update.json"
-            exit "$status"
-          }
+            if [ "$attempt" -eq 4 ] || ! grep -Eq 'returned (403|429)' "$RUNNER_TEMP/tele-update.json"; then
+              exit "$status"
+            fi
+            echo "GitHub rate limit; retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
           echo "Validating Tele updater result"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["status"] == "current" and d["install_manager"] == "homebrew" and d["update_supported"] is False and d["recommended_command"] == "brew upgrade tele", d' "$RUNNER_TEMP/tele-update.json"
 
